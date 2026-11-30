@@ -17,7 +17,7 @@
 <script src="config.js"></script>
 <script>
 (async()=>{'use strict';const $=id=>document.getElementById(id),say=m=>$('status').textContent=m;let sb=null,user=null,profile=null,admin=false,matchId=null,channel=null;
-const cfg=window.SECRET_MEET_CONFIG||{};const oldUrl=localStorage.getItem('sm_url')||cfg.SUPABASE_URL||"",oldKey=localStorage.getItem('sm_key')||cfg.SUPABASE_ANON_KEY||"";if(oldUrl)$('projectUrl').value=oldUrl;if(oldKey)$('publicKey').value=oldKey;
+const cfg=window.SECRET_MEET_CONFIG||{};const oldUrl=cfg.SUPABASE_URL||localStorage.getItem('sm_url')||"",oldKey=cfg.SUPABASE_ANON_KEY||localStorage.getItem('sm_key')||"";if(oldUrl)$('projectUrl').value=oldUrl;if(oldKey)$('publicKey').value=oldKey;
 function err(e){console.error(e);say('Error: '+(e?.message||e));}function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}async function get(p){let{data,error}=await p;if(error)throw error;return data;}
 function connect(url,key){if(!window.supabase?.createClient)throw Error('Supabase JS load nahi hua; internet connection check karein');if(!url.startsWith('https://')||key.length<20)throw Error('Project URL aur public key check karein');sb=window.supabase.createClient(url,key);window.secretMeetClient=sb;}
 $('connectBtn').onclick=async()=>{const btn=$('connectBtn');btn.disabled=true;btn.textContent='Connecting...';try{let u=$('projectUrl').value.trim(),k=$('publicKey').value.trim();connect(u,k);const {error}=await sb.auth.getSession();if(error)throw error;localStorage.setItem('sm_url',u);localStorage.setItem('sm_key',k);say('Supabase connected. Ab Login ya Sign up karein.');await restore();}catch(e){err(e);}finally{btn.disabled=false;btn.textContent='Save & Connect';}};
