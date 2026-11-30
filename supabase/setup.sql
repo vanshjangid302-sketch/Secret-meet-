@@ -99,3 +99,45 @@ $$;
 
 REVOKE ALL ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) TO authenticated;
+
+-- Public profile photos. Uploads are restricted to each authenticated user's own folder.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('profile-photos', 'profile-photos', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Profile photos are publicly readable" ON storage.objects;
+CREATE POLICY "Profile photos are publicly readable"
+ON storage.objects FOR SELECT
+TO public
+USING (bucket_id = 'profile-photos');
+
+DROP POLICY IF EXISTS "Users upload own profile photos" ON storage.objects;
+CREATE POLICY "Users upload own profile photos"
+ON storage.objects FOR INSERT
+TO authenticated
+WITH CHECK (
+  bucket_id = 'profile-photos'
+  AND (storage.foldername(name))[1] = auth.uid()::text
+);
+
+DROP POLICY IF EXISTS "Users update own profile photos" ON storage.objects;
+CREATE POLICY "Users update own profile photos"
+ON storage.objects FOR UPDATE
+TO authenticated
+USING (
+  bucket_id = 'profile-photos'
+  AND (storage.foldername(name))[1] = auth.uid()::text
+)
+WITH CHECK (
+  bucket_id = 'profile-photos'
+  AND (storage.foldername(name))[1] = auth.uid()::text
+);
+
+DROP POLICY IF EXISTS "Users delete own profile photos" ON storage.objects;
+CREATE POLICY "Users delete own profile photos"
+ON storage.objects FOR DELETE
+TO authenticated
+USING (
+  bucket_id = 'profile-photos'
+  AND (storage.foldername(name))[1] = auth.uid()::text
+);
