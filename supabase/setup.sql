@@ -238,7 +238,7 @@ AS $$
         COS(RADIANS(user_lat)) * COS(RADIANS(p.latitude)) *
         COS(RADIANS(p.longitude) - RADIANS(user_lon)) +
         SIN(RADIANS(user_lat)) * SIN(RADIANS(p.latitude))
-      ))
+      )))
     )::numeric, 1) AS distance_km
   FROM public.profiles AS p
   WHERE auth.uid() IS NOT NULL
@@ -274,6 +274,9 @@ $$;
 REVOKE ALL ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) FROM anon;
 GRANT EXECUTE ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) TO authenticated;
+
+-- Add the PIN-code column used by the PIN search RPC.
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS postal_code text;
 
 -- PIN-code search also runs under the caller's RLS permissions.
 CREATE OR REPLACE FUNCTION public.discover_secret_meet_by_pincode(search_pin text)
