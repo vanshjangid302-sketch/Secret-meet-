@@ -328,3 +328,79 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS gender_identity text,
   ADD COLUMN IF NOT EXISTS pronouns text,
   ADD COLUMN IF NOT EXISTS interested_in text;
+
+
+-- Friend requests: pending/accepted/rejected connections.
+CREATE TABLE IF NOT EXISTS public.friend_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  receiver_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT friend_requests_not_self CHECK (sender_id <> receiver_id),
+  CONSTRAINT friend_requests_pair_unique UNIQUE (sender_id, receiver_id)
+);
+ALTER TABLE public.friend_requests ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE ON public.friend_requests TO authenticated;
+DROP POLICY IF EXISTS "Users view own friend requests" ON public.friend_requests;
+CREATE POLICY "Users view own friend requests" ON public.friend_requests
+  FOR SELECT TO authenticated USING (auth.uid() = sender_id OR auth.uid() = receiver_id);
+DROP POLICY IF EXISTS "Users send own friend requests" ON public.friend_requests;
+CREATE POLICY "Users send own friend requests" ON public.friend_requests
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = sender_id AND status = 'pending');
+DROP POLICY IF EXISTS "Recipients respond to friend requests" ON public.friend_requests;
+CREATE POLICY "Recipients respond to friend requests" ON public.friend_requests
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = receiver_id AND status = 'pending')
+  WITH CHECK (auth.uid() = receiver_id AND status IN ('accepted','rejected'));
+
+-- Private chat photo attachments. The path format is match_id/user_id/filename.
+ALTER TABLE public.messages
+  ADD COLUMN IF NOT EXISTS message_type text NOT NULL DEFAULT 'text',
+  ADD COLUMN IF NOT EXISTS attachment_path text;
+DO $$ BEGIN
+  ALTER TABLE public.messages ADD CONSTRAINT messages_type_check
+    CHECK (message_type IN ('text','image'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('chat-photos','chat-photos',false,5242880,ARRAY['image/jpeg','image/png','image/webp'])
+ON CONFLICT (id) DO UPDATE SET public=false, file_size_limit=5242880, allowed_mime_types=ARRAY['image/jpeg','image/png','image/webp'];
+
+DROP POLICY IF EXISTS "Chat participants upload chat photos" ON storage.objects;
+CREATE POLICY "Chat participants upload chat photos" ON storage.objects
+FOR INSERT TO authenticated
+WITH CHECK (
+  bucket_id = 'chat-photos'
+  AND (storage.foldername(name))[2] = auth.uid()::text
+  AND EXISTS (
+    SELECT 1 FROM public.matches m
+    WHERE m.id::text = (storage.foldername(name))[1]
+      AND (m.user_a = auth.uid() OR m.user_b = auth.uid())
+  )
+);
+DROP POLICY IF EXISTS "Chat participants read chat photos" ON storage.objects;
+CREATE POLICY "Chat participants read chat photos" ON storage.objects
+FOR SELECT TO authenticated
+USING (
+  bucket_id = 'chat-photos'
+  AND EXISTS (
+    SELECT 1 FROM public.messages msg
+    JOIN public.matches m ON m.id = msg.match_id
+    WHERE msg.attachment_path = name
+      AND (m.user_a = auth.uid() OR m.user_b = auth.uid())
+  )
+);
+DROP POLICY IF EXISTS "Chat owners delete own chat photos" ON storage.objects;
+CREATE POLICY "Chat owners delete own chat photos" ON storage.objects
+FOR DELETE TO authenticated
+USING (
+  bucket_id = 'chat-photos'
+  AND (storage.foldername(name))[2] = auth.uid()::text
+  AND EXISTS (
+    SELECT 1 FROM public.matches m
+    WHERE m.id::text = (storage.foldername(name))[1]
+      AND (m.user_a = auth.uid() OR m.user_b = auth.uid())
+  )
+);
