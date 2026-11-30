@@ -141,3 +141,9 @@ USING (
   bucket_id = 'profile-photos'
   AND (storage.foldername(name))[1] = auth.uid()::text
 );
+
+
+-- Give Admin access only to the owner's confirmed account.
+UPDATE public.profiles
+SET role = 'admin', status = 'active'
+WHERE id = 'dde621b6-1fbb-465a-81ef-03fa754b9817';
