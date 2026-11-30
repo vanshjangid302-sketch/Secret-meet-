@@ -404,3 +404,25 @@ USING (
       AND (m.user_a = auth.uid() OR m.user_b = auth.uid())
   )
 );
+
+
+-- Accepted friend requests become chat-enabled connections in matches.
+CREATE OR REPLACE FUNCTION public.create_match_for_accepted_friend_request()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.status = 'accepted' AND OLD.status IS DISTINCT FROM 'accepted' THEN
+    INSERT INTO public.matches (user_a, user_b)
+    VALUES (LEAST(NEW.sender_id, NEW.receiver_id), GREATEST(NEW.sender_id, NEW.receiver_id))
+    ON CONFLICT (user_a, user_b) DO NOTHING;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS friend_request_accept_creates_match ON public.friend_requests;
+CREATE TRIGGER friend_request_accept_creates_match
+AFTER UPDATE OF status ON public.friend_requests
+FOR EACH ROW EXECUTE FUNCTION public.create_match_for_accepted_friend_request();
