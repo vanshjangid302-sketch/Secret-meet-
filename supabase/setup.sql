@@ -147,3 +147,173 @@ USING (
 UPDATE public.profiles
 SET role = 'admin', status = 'active'
 WHERE id = 'dde621b6-1fbb-465a-81ef-03fa754b9817';
+
+
+-- 8. Search by exact public profile UUID.
+-- Uses caller permissions/RLS; only visible, active 18+ profiles are returned.
+CREATE OR REPLACE FUNCTION public.discover_secret_meet_by_profile_id(
+  search_profile_id uuid
+)
+RETURNS TABLE (
+  id uuid,
+  display_name text,
+  age integer,
+  area text,
+  bio text,
+  photo_url text,
+  interests text
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+  SELECT
+    p.id,
+    p.display_name,
+    p.age,
+    p.area,
+    p.bio,
+    p.photo_url,
+    p.interests
+  FROM public.profiles AS p
+  WHERE auth.uid() IS NOT NULL
+    AND search_profile_id IS NOT NULL
+    AND p.id = search_profile_id
+    AND p.id <> auth.uid()
+    AND p.status = 'active'
+    AND p.is_visible = true
+    AND p.age >= 18
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.blocks AS b
+      WHERE (b.blocker_id = auth.uid() AND b.blocked_id = p.id)
+         OR (b.blocker_id = p.id AND b.blocked_id = auth.uid())
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.likes AS l
+      WHERE l.from_user = auth.uid()
+        AND l.to_user = p.id
+        AND l.liked = true
+    )
+  LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.discover_secret_meet_by_profile_id(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.discover_secret_meet_by_profile_id(uuid) FROM anon;
+GRANT EXECUTE ON FUNCTION public.discover_secret_meet_by_profile_id(uuid) TO authenticated;
+
+-- Tighten discovery RPCs: caller's RLS policies apply to every returned profile.
+CREATE OR REPLACE FUNCTION public.discover_secret_meet_nearby(
+  user_lat double precision,
+  user_lon double precision,
+  radius_km integer DEFAULT 50
+)
+RETURNS TABLE (
+  id uuid,
+  display_name text,
+  age integer,
+  area text,
+  bio text,
+  photo_url text,
+  interests text,
+  distance_km numeric
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+  SELECT
+    p.id,
+    p.display_name,
+    p.age,
+    p.area,
+    p.bio,
+    p.photo_url,
+    p.interests,
+    ROUND((
+      6371 * ACOS(LEAST(1.0, GREATEST(-1.0,
+        COS(RADIANS(user_lat)) * COS(RADIANS(p.latitude)) *
+        COS(RADIANS(p.longitude) - RADIANS(user_lon)) +
+        SIN(RADIANS(user_lat)) * SIN(RADIANS(p.latitude))
+      ))
+    )::numeric, 1) AS distance_km
+  FROM public.profiles AS p
+  WHERE auth.uid() IS NOT NULL
+    AND user_lat BETWEEN -90 AND 90
+    AND user_lon BETWEEN -180 AND 180
+    AND radius_km BETWEEN 1 AND 250
+    AND p.id <> auth.uid()
+    AND p.status = 'active'
+    AND p.is_visible = true
+    AND p.age >= 18
+    AND p.latitude IS NOT NULL
+    AND p.longitude IS NOT NULL
+    AND 6371 * ACOS(LEAST(1.0, GREATEST(-1.0,
+      COS(RADIANS(user_lat)) * COS(RADIANS(p.latitude)) *
+      COS(RADIANS(p.longitude) - RADIANS(user_lon)) +
+      SIN(RADIANS(user_lat)) * SIN(RADIANS(p.latitude))
+    ))) <= radius_km
+    AND NOT EXISTS (
+      SELECT 1 FROM public.blocks AS b
+      WHERE (b.blocker_id = auth.uid() AND b.blocked_id = p.id)
+         OR (b.blocker_id = p.id AND b.blocked_id = auth.uid())
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM public.likes AS l
+      WHERE l.from_user = auth.uid()
+        AND l.to_user = p.id
+        AND l.liked = true
+    )
+  ORDER BY distance_km ASC
+  LIMIT 100;
+$$;
+
+REVOKE ALL ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) FROM anon;
+GRANT EXECUTE ON FUNCTION public.discover_secret_meet_nearby(double precision, double precision, integer) TO authenticated;
+
+-- PIN-code search also runs under the caller's RLS permissions.
+CREATE OR REPLACE FUNCTION public.discover_secret_meet_by_pincode(search_pin text)
+RETURNS TABLE (
+  id uuid,
+  display_name text,
+  age integer,
+  area text,
+  bio text,
+  photo_url text,
+  interests text
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+  SELECT p.id, p.display_name, p.age, p.area, p.bio, p.photo_url, p.interests
+  FROM public.profiles AS p
+  WHERE auth.uid() IS NOT NULL
+    AND search_pin ~ '^[1-9][0-9]{5}$'
+    AND p.postal_code = search_pin
+    AND p.id <> auth.uid()
+    AND p.status = 'active'
+    AND p.is_visible = true
+    AND p.age >= 18
+    AND NOT EXISTS (
+      SELECT 1 FROM public.blocks AS b
+      WHERE (b.blocker_id = auth.uid() AND b.blocked_id = p.id)
+         OR (b.blocker_id = p.id AND b.blocked_id = auth.uid())
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM public.likes AS l
+      WHERE l.from_user = auth.uid()
+        AND l.to_user = p.id
+        AND l.liked = true
+    )
+  LIMIT 100;
+$$;
+
+REVOKE ALL ON FUNCTION public.discover_secret_meet_by_pincode(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.discover_secret_meet_by_pincode(text) FROM anon;
+GRANT EXECUTE ON FUNCTION public.discover_secret_meet_by_pincode(text) TO authenticated;
