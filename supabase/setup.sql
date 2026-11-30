@@ -320,3 +320,11 @@ $$;
 REVOKE ALL ON FUNCTION public.discover_secret_meet_by_pincode(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.discover_secret_meet_by_pincode(text) FROM anon;
 GRANT EXECUTE ON FUNCTION public.discover_secret_meet_by_pincode(text) TO authenticated;
+
+
+-- Optional LGBTQ+ identity and discovery preference fields.
+-- These are voluntary profile details; users may leave them blank.
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS gender_identity text,
+  ADD COLUMN IF NOT EXISTS pronouns text,
+  ADD COLUMN IF NOT EXISTS interested_in text;
